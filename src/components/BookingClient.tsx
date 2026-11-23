@@ -724,14 +724,14 @@ export default function BookingClient({
     if (!people || people < 1) return setError(dict.errPeople);
     setSubmitting(true);
     try {
-      // Individual activity picks. priceOverride (0) is sent for the lasertag
-      // hour covered by the arena closure so the server doesn't re-price it.
+      // Individual activity picks. Цін звідси не шлемо взагалі — сервер
+      // рахує їх сам за тарифом (годину лазертагу, покриту закриттям арени,
+      // він теж обнуляє сам), інакше ціну можна було б підмінити в браузері.
       const individualItems = cart.items.map((i) => ({
         activityId: i.activityId,
         startMin: i.startMin,
         durationMin: i.durationMin,
         people: i.people,
-        ...(i.priceOverride != null ? { price: i.priceOverride } : {}),
         ...(variantByAct[i.activityId] ? { variantId: variantByAct[i.activityId] } : {}),
       }));
       // Package items: ціну комплексу рахує сервер за packageId (щоб клієнт

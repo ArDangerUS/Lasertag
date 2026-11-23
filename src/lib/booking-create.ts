@@ -59,15 +59,59 @@ function rng(): () => number {
 }
 
 export async function createBooking(input: CreateBookingInput, actor?: SessionUser | null) {
+  // Бронь із сайту приходить від недовіреного клієнта: ціни, кімнати й
+  // прапорці комплексу приймаємо ЛИШЕ від менеджера з CRM, решту рахуємо
+  // самі. Інакше браузер міг би надіслати price: 1 і бронь зберігалась би
+  // за 1 грн.
+  const trusted = !!actor;
+
   const location = await prisma.location.findUnique({ where: { id: input.locationId } });
   if (!location) throw new Error("Локацію не знайдено");
 
   const activityIds = Array.from(new Set(input.items.map((i) => i.activityId)));
   const activities = await prisma.activity.findMany({
     where: { id: { in: activityIds } },
-    include: { prices: true, rooms: { include: { room: true } } },
+    include: { prices: true, rooms: { include: { room: true } }, locations: true },
   });
   const actById = new Map(activities.map((a) => [a.id, a]));
+
+  // ---- що взагалі можна бронювати ----------------------------------------
+  // Перевіряємо кожну позицію до розстановки: розвага має бути ввімкнена,
+  // проводитись на цій локації, а тривалість — бути з її переліку. Сайту ще
+  // й заборонені послуги «лише для CRM».
+  for (const it of input.items) {
+    const act = actById.get(it.activityId);
+    if (!act) throw new Error("Розвагу не знайдено");
+    if (!act.active) throw new Error(`«${act.nameUk}» зараз недоступна`);
+    if (!trusted && act.crmOnly) {
+      throw new Error(`«${act.nameUk}» бронюється лише через менеджера`);
+    }
+    const here = act.locations.find((l) => l.locationId === input.locationId);
+    if (!here || !here.active) {
+      throw new Error(`«${act.nameUk}» не проводиться на локації «${location.name}»`);
+    }
+    const parseList = (raw: string): number[] => {
+      try {
+        const v = JSON.parse(raw || "[]");
+        return Array.isArray(v) ? v.filter((x) => typeof x === "number") : [];
+      } catch {
+        return [];
+      }
+    };
+    const site = parseList(act.durationOptions);
+    // короткі сеанси 10/20 хв існують лише в CRM — із сайту їх не приймаємо
+    const allowed = site.length
+      ? [...site, ...(trusted ? parseList(act.crmDurationOptions) : [])]
+      : [act.durationMin];
+    if (!allowed.includes(it.durationMin)) {
+      throw new Error(
+        `«${act.nameUk}»: доступна тривалість — ${allowed.sort((a, b) => a - b).join(" / ")} хв`
+      );
+    }
+    if (!trusted && it.people < act.minPeople) {
+      throw new Error(`«${act.nameUk}»: мінімум ${act.minPeople} учасників`);
+    }
+  }
 
   // ---- package (fixed price) ---------------------------------------------
   // Комплекс продається за фіксованою ціною (будні/вихідні) незалежно від
@@ -75,12 +119,19 @@ export async function createBooking(input: CreateBookingInput, actor?: SessionUs
   // включену кількість — доплата: власна ставка комплексу («Сталкер» 1500)
   // або 10% від ціни комплексу.
   const pkg = input.packageId
-    ? await prisma.package.findUnique({ where: { id: input.packageId } })
+    ? await prisma.package.findUnique({
+        where: { id: input.packageId },
+        include: { locations: true, items: { orderBy: { order: "asc" } } },
+      })
     : null;
   if (input.packageId && !pkg) throw new Error("Комплекс не знайдено");
+  if (pkg && (!pkg.active || !pkg.locations.some((l) => l.locationId === input.locationId))) {
+    throw new Error(`Комплекс «${pkg.nameUk}» недоступний на цій локації`);
+  }
   let packagePrice = 0;
   if (pkg) {
-    if (input.packagePrice != null) {
+    // ручну ціну комплексу (знижку) ставить лише менеджер
+    if (input.packagePrice != null && trusted) {
       packagePrice = input.packagePrice;
     } else {
       const base = usesWeekendRate(input.date) ? pkg.fixedPriceWeekend : pkg.fixedPriceWeekday;
@@ -137,6 +188,24 @@ export async function createBooking(input: CreateBookingInput, actor?: SessionUs
   // може заважати власному ж майстер-класу, який у ній і проходить.
   const ownRoomBusy = new Map<string, [number, number][]>();
 
+  // Розваги без прив'язаних кімнат працюють за місткістю локації (скільки
+  // груп одночасно). Таку розвагу можна створити в налаштуваннях, тож без
+  // цієї перевірки її можна було б забронювати на одну годину нескінченно.
+  const capBusy = new Map<string, [number, number][]>();
+  const roomlessExisting = await prisma.bookingItem.findMany({
+    where: {
+      activityId: { in: activityIds },
+      roomId: null,
+      booking: { date: input.date, locationId: input.locationId, status: { not: "CANCELLED" } },
+    },
+    include: { activity: { select: { cleanupMin: true } } },
+  });
+  for (const it of roomlessExisting) {
+    const arr = capBusy.get(it.activityId) ?? [];
+    arr.push([it.startMin, it.startMin + it.durationMin + (it.activity?.cleanupMin ?? 0)]);
+    capBusy.set(it.activityId, arr);
+  }
+
   // Кімнати позиції: у сценарію можуть бути власні («Хованки» — це квест,
   // але проводиться на лазертаг-арені), інакше беремо кімнати розваги.
   const roomsFor = (act: (typeof activities)[number], variantId?: string) => {
@@ -162,7 +231,23 @@ export async function createBooking(input: CreateBookingInput, actor?: SessionUs
     const act = actById.get(activityId);
     if (!act) return null;
     const rooms = roomsFor(act, variantId);
-    if (!rooms.length) return null; // activity without mapped rooms → capacity model
+    if (!rooms.length) {
+      // Кімнат немає — рахуємо за місткістю локації.
+      const cap = act.locations.find((l) => l.locationId === input.locationId)?.capacity ?? 1;
+      const to = startMin + durationMin + act.cleanupMin;
+      const taken = (capBusy.get(activityId) ?? []).filter(
+        ([a, b]) => startMin < b && a < to
+      ).length;
+      if (taken >= cap) {
+        throw new Error(
+          `«${act.nameUk}»: усі місця на цей час зайняті (одночасно ${cap})`
+        );
+      }
+      const arr = capBusy.get(activityId) ?? [];
+      arr.push([startMin, to]);
+      capBusy.set(activityId, arr);
+      return null;
+    }
     const isRoomItem = act.category === "room";
     const end = startMin + durationMin + act.cleanupMin;
     const overlapsAny = (arr: [number, number][] | undefined) =>
@@ -218,7 +303,8 @@ export async function createBooking(input: CreateBookingInput, actor?: SessionUs
     const it = input.items[i];
     roomByIndex.set(
       i,
-      pickRoom(it.activityId, it.startMin, it.durationMin, it.roomId, it.variantId)
+      // конкретну кімнату обирає лише менеджер; сайту підбираємо самі
+      pickRoom(it.activityId, it.startMin, it.durationMin, trusted ? it.roomId : undefined, it.variantId)
     );
   }
 
@@ -232,7 +318,7 @@ export async function createBooking(input: CreateBookingInput, actor?: SessionUs
       throw new Error(`«${act.nameUk}»: максимум ${act.maxPeople} учасників`);
     }
     const price =
-      it.price != null
+      it.price != null && trusted
         ? it.price
         : computeItemPrice({
             act,
@@ -263,13 +349,35 @@ export async function createBooking(input: CreateBookingInput, actor?: SessionUs
   // Ціна комплексу лягає на першу його позицію, решта складових — 0. Те, що
   // менеджер дописав ПОНАД програму комплексу, тарифікується звичайно і
   // додається до суми зверху.
+  const inPackageIdx = new Set<number>();
   if (pkg) {
-    // старі клієнти (сайт) прапорця не шлють — там усі позиції складові
-    const anyFlagged = input.items.some((i) => i.inPackage);
+    if (trusted) {
+      // менеджер сам позначає, що входить у комплекс, а що — доплата зверху
+      const anyFlagged = input.items.some((i) => i.inPackage);
+      input.items.forEach((it, i) => {
+        if (!anyFlagged || it.inPackage) inPackageIdx.add(i);
+      });
+    } else {
+      // Сайт прапорців не шле, і довіряти їм не можна: самі зіставляємо подані
+      // позиції зі складом комплексу (розвага + тривалість). Усе, що не з
+      // комплексу, тарифікується звичайно — інакше, надіславши комплекс разом
+      // із десятком інших розваг, можна було б отримати їх безкоштовно.
+      for (const pi of pkg.items) {
+        const idx = input.items.findIndex(
+          (it, i) =>
+            !inPackageIdx.has(i) &&
+            it.activityId === pi.activityId &&
+            it.durationMin === pi.durationMin
+        );
+        if (idx < 0) {
+          throw new Error(`Склад комплексу «${pkg.nameUk}» не збігається — оновіть сторінку`);
+        }
+        inPackageIdx.add(idx);
+      }
+    }
     let first = true;
     itemData.forEach((row, idx) => {
-      const inPkg = anyFlagged ? !!input.items[idx].inPackage : true;
-      if (!inPkg) return; // позиція поза комплексом — лишаємо її власну ціну
+      if (!inPackageIdx.has(idx)) return; // доплата понад комплекс — своя ціна
       row.price = first ? packagePrice : 0;
       first = false;
     });
@@ -282,6 +390,7 @@ export async function createBooking(input: CreateBookingInput, actor?: SessionUs
   const addonData = input.addons.map((a) => {
     const ad = addonById.get(a.addonId);
     if (!ad) throw new Error("Додаток не знайдено");
+    if (!ad.active) throw new Error(`«${ad.nameUk}» зараз недоступний`);
     // Tiered addons (photographer hours): price comes from the tier table.
     let price = ad.price * a.qty;
     if (ad.tiers) {
@@ -294,6 +403,25 @@ export async function createBooking(input: CreateBookingInput, actor?: SessionUs
     }
     return { addonId: ad.id, title: ad.nameUk, qty: a.qty, price };
   });
+
+  // «Індивідуальне закриття арени» коштує 14 000 грн за годину НА КОМПАНІЮ —
+  // сама година лазертагу входить у цю ціну, інакше клієнт платив би двічі.
+  // Раніше нуль за цю годину надсилав браузер; тепер рахуємо на сервері, бо
+  // ціною з браузера більше не користуємось.
+  const arenaQty = input.addons
+    .filter((a) => addonById.get(a.addonId)?.key === "arena")
+    .reduce((s, a) => s + a.qty, 0);
+  if (arenaQty > 0) {
+    const laserIds = new Set(activities.filter((a) => a.key === "laser").map((a) => a.id));
+    let left = arenaQty;
+    itemData.forEach((row, idx) => {
+      if (left <= 0 || inPackageIdx.has(idx)) return;
+      if (laserIds.has(row.activityId) && row.durationMin === 60 && row.price > 0) {
+        row.price = 0;
+        left--;
+      }
+    });
+  }
 
   const total =
     itemData.reduce((s, i) => s + i.price, 0) + addonData.reduce((s, a) => s + a.price, 0);

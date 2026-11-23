@@ -5,6 +5,12 @@ import { notifyManagersNewBooking } from "@/lib/telegram";
 export const dynamic = "force-dynamic";
 
 // Public endpoint: booking submitted from the website.
+//
+// УВАГА: все, що приходить сюди, надсилає браузер відвідувача, тобто будь-хто.
+// Ціни, кімнати, статус і аванс тут не приймаються в принципі — їх рахує або
+// призначає сервер. createBooking робить ту саму перевірку ще раз (actor =
+// null ⇒ недовірений виклик), але зрізаємо поля вже на вході, щоб вони навіть
+// не доходили до логіки.
 export async function POST(req: NextRequest) {
   let body: unknown;
   try {
@@ -21,8 +27,23 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Force site source; site cannot self-confirm or set prepaid.
-  const input = { ...parsed.data, source: "SITE" as const, status: "NEW" as const, prepaidAmount: 0 };
+  const input = {
+    ...parsed.data,
+    // сайт не може ні підтвердити бронь сам, ні записати собі аванс
+    source: "SITE" as const,
+    status: "NEW" as const,
+    prepaidAmount: 0,
+    // ціну комплексу рахує сервер за packageId
+    packagePrice: undefined,
+    // з позиції лишаємо тільки те, що справді обирає клієнт
+    items: parsed.data.items.map((i) => ({
+      activityId: i.activityId,
+      startMin: i.startMin,
+      durationMin: i.durationMin,
+      people: i.people,
+      ...(i.variantId ? { variantId: i.variantId } : {}),
+    })),
+  };
 
   try {
     const booking = await createBooking(input, null);
