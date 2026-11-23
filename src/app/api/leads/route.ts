@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { clientIp, rateLimit, tooMany } from "@/lib/rate-limit";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +20,11 @@ const schema = z.object({
 // навіть якщо бронювання так і не відправлено. Upsert за sessionKey —
 // редагування номера не плодить дублікати.
 export async function POST(req: NextRequest) {
+  // Запит іде, поки відвідувач набирає номер, тож ліміт помітно вищий за
+  // бронювання — але не безмежний: інакше сюди можна залити базу «лідів».
+  const lead = rateLimit(`lead:ip:${clientIp(req)}`, 40, 15 * 60);
+  if (!lead.ok) return tooMany(lead.retryAfterSec, "Забагато запитів.");
+
   let body: unknown;
   try {
     body = await req.json();

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createBooking, createBookingSchema } from "@/lib/booking-create";
 import { notifyManagersNewBooking } from "@/lib/telegram";
+import { clientIp, rateLimit, tooMany } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,14 @@ export const dynamic = "force-dynamic";
 // null ⇒ недовірений виклик), але зрізаємо поля вже на вході, щоб вони навіть
 // не доходили до логіки.
 export async function POST(req: NextRequest) {
+  // Жива людина бронює кілька разів поспіль хіба що помилившись; сотня
+  // заявок за хвилину — це або перебір, або спам.
+  const ip = clientIp(req);
+  const byIp = rateLimit(`book:ip:${ip}`, 8, 15 * 60);
+  if (!byIp.ok) {
+    return tooMany(byIp.retryAfterSec, "Забагато заявок поспіль. Спробуйте за кілька хвилин.");
+  }
+
   let body: unknown;
   try {
     body = await req.json();
@@ -44,6 +53,17 @@ export async function POST(req: NextRequest) {
       ...(i.variantId ? { variantId: i.variantId } : {}),
     })),
   };
+
+  // Один номер телефону — не більше кількох броней за раз. Перебір цін
+  // зазвичай іде з одним і тим самим телефоном-заглушкою.
+  const phoneKey = parsed.data.customerPhone.replace(/\D/g, "").slice(-9);
+  const byPhone = rateLimit(`book:phone:${phoneKey}`, 6, 60 * 60);
+  if (!byPhone.ok) {
+    return tooMany(
+      byPhone.retryAfterSec,
+      "На цей номер уже кілька заявок. Зателефонуйте нам — допоможемо швидше."
+    );
+  }
 
   try {
     const booking = await createBooking(input, null);

@@ -4,14 +4,14 @@ import { SignJWT, jwtVerify } from "jose";
 import bcrypt from "bcryptjs";
 import { prisma } from "./prisma";
 import { ROLE_META, type Role } from "./constants";
+import { authSecretKey } from "./auth-secret";
 
 const COOKIE = "g75_session";
 const MAX_AGE = 60 * 60 * 12; // 12h
 
-function secret(): Uint8Array {
-  const s = process.env.AUTH_SECRET || "dev-insecure-secret-change-me";
-  return new TextEncoder().encode(s);
-}
+// Непридатний ключ (порожній або шаблонний у продакшні) кидає помилку —
+// див. auth-secret.ts. Підписувати сесії відомим ключем не можна.
+const secret = authSecretKey;
 
 export type SessionUser = {
   id: string;
@@ -44,7 +44,17 @@ export async function createSession(user: SessionUser): Promise<void> {
 }
 
 export function destroySession(): void {
-  cookies().set(COOKIE, "", { path: "/", maxAge: 0 });
+  destroySessionCookie();
+}
+
+export function destroySessionCookie(): void {
+  cookies().set(COOKIE, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
 }
 
 export async function getSession(): Promise<SessionUser | null> {

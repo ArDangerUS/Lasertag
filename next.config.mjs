@@ -15,6 +15,16 @@ const nextConfig = {
   async headers() {
     return [
       {
+        // Базові заголовки для всього: не дозволяємо браузеру «вгадувати» тип
+        // файлу (завантажене фото не має шансу виконатись як сторінка) і не
+        // зливаємо повну адресу CRM у Referer при переходах назовні.
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        ],
+      },
+      {
         // CRM ніколи не можна вбудовувати в iframe (захист від clickjacking)
         source: "/crm/:path*",
         headers: [

@@ -1,12 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
+import { authSecretKey } from "@/lib/auth-secret";
 
 const COOKIE = "g75_session";
-
-function secret(): Uint8Array {
-  const s = process.env.AUTH_SECRET || "dev-insecure-secret-change-me";
-  return new TextEncoder().encode(s);
-}
 
 // Зовнішня адреса сайту. За проксі хостингу req.nextUrl бачить внутрішній
 // хост (localhost:3000), тому редиректи вели «в нікуди». Пріоритет:
@@ -38,10 +34,13 @@ export async function middleware(req: NextRequest) {
   const isLogin = pathname === "/crm/login";
   const token = req.cookies.get(COOKIE)?.value;
 
+  // Якщо ключ підпису непридатний (не заданий або шаблонний у продакшні),
+  // жодна сесія не вважається дійсною — див. auth-secret.ts. Зрозуміле
+  // пояснення покаже сторінка входу.
   let valid = false;
   if (token) {
     try {
-      await jwtVerify(token, secret());
+      await jwtVerify(token, authSecretKey());
       valid = true;
     } catch {
       valid = false;
