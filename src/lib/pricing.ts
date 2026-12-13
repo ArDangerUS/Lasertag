@@ -25,12 +25,22 @@ export function orthodoxEasterISO(year: number): string {
   ).padStart(2, "0")}`;
 }
 
+// Трійця (Пʼятидесятниця) — теж державне свято, це 49-й день після Великодня
+// (тобто сьома неділя). 2026: Великдень 12 квітня → Трійця 31 травня.
+export function trinityISO(year: number): string {
+  const easter = new Date(orthodoxEasterISO(year) + "T12:00:00");
+  easter.setDate(easter.getDate() + 49);
+  return `${easter.getFullYear()}-${String(easter.getMonth() + 1).padStart(2, "0")}-${String(
+    easter.getDate()
+  ).padStart(2, "0")}`;
+}
+
 export function isHolidayDate(iso: string): boolean {
   const mmdd = iso.slice(5); // "MM-DD"
   if (HOLIDAY_MMDD.includes(mmdd)) return true;
-  // Пасха — рухома дата
+  // Великдень і Трійця — рухомі дати
   const year = Number(iso.slice(0, 4));
-  return iso === orthodoxEasterISO(year);
+  return iso === orthodoxEasterISO(year) || iso === trinityISO(year);
 }
 
 // Holidays are charged at the weekend (higher) rate.
