@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CrmCatalog } from "@/lib/crm-data";
 import { fmtMoney, minToHHMM, usesWeekendRate } from "@/lib/pricing";
+import { setHolidays } from "@/lib/holidays";
 import { computeItemPrice } from "@/lib/item-price";
 import { SLOT_STEP_MIN } from "@/lib/constants";
 import Modal from "./Modal";
@@ -86,6 +87,8 @@ export default function BookingCreate({
     [catalog.packages, locationId]
   );
   const pkg = useMemo(() => locPackages.find((p) => p.id === pkgId) ?? null, [locPackages, pkgId]);
+  // свята з налаштувань — до розрахунку тарифу
+  setHolidays(catalog.holidays);
   const weekend = usesWeekendRate(date);
 
   const actById = useMemo(

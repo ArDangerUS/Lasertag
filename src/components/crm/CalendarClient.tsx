@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CrmCatalog, CrmBooking } from "@/lib/crm-data";
 import { STATUS_META, BOOKING_STATUSES, type BookingStatus } from "@/lib/constants";
-import { fmtMoney, minToHHMM } from "@/lib/pricing";
+import { fmtMoney, minToHHMM, usesWeekendRate } from "@/lib/pricing";
+import { holidayName, setHolidays } from "@/lib/holidays";
 import {
   toISO,
   fromISO,
@@ -434,7 +435,11 @@ function DayView({
       ? catalog.locations
       : catalog.locations.filter((l) => l.id === locationFilter);
 
-  const weekend = isWeekendISO(date);
+  // Напис про тариф має збігатися з тим, що реально порахується: вихідна
+  // ставка діє з пʼятниці по неділю ТА у свята, а не лише в сб-нд.
+  setHolidays(catalog.holidays);
+  const weekend = usesWeekendRate(date);
+  const holiday = holidayName(date);
   // Скасовані броні лишаються в сітці (перекреслені), але в підрахунки свят
   // не йдуть — інакше здається, ніби бронь не внесли.
   const live = bookings.filter((b) => b.status !== "CANCELLED");
@@ -467,6 +472,7 @@ function DayView({
       {/* tariff line */}
       <div className="text-[13px] font-bold text-[#56EF02]">
         {weekend ? "Вихідний / святковий тариф" : "Будній тариф"}
+        {holiday && <span className="ml-1.5 font-semibold text-[#e0a03a]">· {holiday}</span>}
       </div>
 
       {/* stat tiles — виручку бачить лише адміністратор */}

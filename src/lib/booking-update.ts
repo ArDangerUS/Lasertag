@@ -5,6 +5,7 @@ import type { SessionUser } from "./auth";
 import { isStatus } from "./constants";
 import { minToHHMM } from "./pricing";
 import { computeItemPrice } from "./item-price";
+import { loadHolidays } from "./holidays-server";
 import { z } from "zod";
 
 export const updateBookingSchema = z.object({
@@ -64,6 +65,8 @@ export async function updateBooking(id: string, input: UpdateBookingInput, actor
     include: { items: { include: { room: true } } },
   });
   if (!before) throw new Error("Бронь не знайдено");
+
+  await loadHolidays();
 
   if (input.status && !isStatus(input.status)) throw new Error("Невірний статус");
 

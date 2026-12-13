@@ -1,4 +1,6 @@
 import { prisma } from "./prisma";
+import { loadHolidays } from "./holidays-server";
+import type { HolidayRow } from "./holidays";
 
 export type CrmBookingItem = {
   id: string;
@@ -83,6 +85,8 @@ export async function loadCrmBookings(fromISO: string, toISO: string): Promise<C
 }
 
 export type CrmCatalog = {
+  // святкові дні: у браузері за ними рахується «вихідний» тариф
+  holidays: HolidayRow[];
   locations: { id: string; name: string; slug: string; openMin: number; closeMin: number; isMobile: boolean }[];
   activities: {
     id: string;
@@ -129,6 +133,7 @@ export type CrmCatalog = {
 };
 
 export async function loadCrmCatalog(): Promise<CrmCatalog> {
+  const holidays = await loadHolidays();
   const [locations, activities, addons, rooms, packages] = await Promise.all([
     prisma.location.findMany({ where: { active: true }, orderBy: { sortOrder: "asc" } }),
     prisma.activity.findMany({
@@ -154,6 +159,7 @@ export async function loadCrmCatalog(): Promise<CrmCatalog> {
     }),
   ]);
   return {
+    holidays,
     locations: locations.map((l) => ({
       id: l.id,
       name: l.name,

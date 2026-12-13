@@ -15,6 +15,7 @@ import {
   lasertagMorningDiscount,
   extraPeopleFee,
 } from "@/lib/pricing";
+import { setHolidays } from "@/lib/holidays";
 
 type Pick = { activityId: string; startMin: number };
 
@@ -147,6 +148,9 @@ export default function BookingClient({
     }, 1200);
     return () => clearTimeout(t);
   }, [leadKey, customerPhone, customerName, location?.name, date, people]);
+  // Перелік свят приходить разом із каталогом — підставляємо його ДО
+  // будь-яких розрахунків ціни на цій сторінці.
+  setHolidays(catalog.holidays);
   const weekend = usesWeekendRate(date);
 
   // Activities available at the current location.

@@ -7,6 +7,7 @@
 import { execSync } from "child_process";
 import { PrismaClient } from "@prisma/client";
 import { ACTIVITIES, ACTIVITY_ROOMS, ACTIVITY_VARIANTS, ROOMS } from "../src/lib/catalog";
+import { DEFAULT_HOLIDAYS } from "../src/lib/holidays";
 
 const prisma = new PrismaClient();
 
@@ -281,7 +282,15 @@ async function topUp() {
     console.log(`Top-up: ${a.key} CRM durations ${a.crmDurationOptions.join("/")} min`);
   }
 
-  // 11. Банкетні зали Городка: у клубі вони звуться «Каюта 1…7», кожна зі
+  // 11. Святкові дні переїхали з коду в базу, щоб адміністратор міг їх
+  //     правити сам. Заповнюємо чинним переліком, якщо таблиця порожня.
+  const holidayCount = await prisma.holiday.count();
+  if (holidayCount === 0) {
+    await prisma.holiday.createMany({ data: DEFAULT_HOLIDAYS });
+    console.log(`Top-up: ${DEFAULT_HOLIDAYS.length} holidays added.`);
+  }
+
+  // 12. Банкетні зали Городка: у клубі вони звуться «Каюта 1…7», кожна зі
   //     своєю тематикою. Ключі лишаємо старі (на них зав'язані наявні
   //     броні), міняємо лише назви й порядок.
   const gorodok = await prisma.location.findUnique({ where: { slug: "gorodok" } });

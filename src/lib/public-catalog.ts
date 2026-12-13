@@ -2,6 +2,8 @@ import { prisma } from "./prisma";
 import { localizedName, localizedDesc, localizedSub } from "./i18n";
 import { publicFilePhoto } from "./photo-files";
 import type { Locale } from "./constants";
+import { loadHolidays } from "./holidays-server";
+import type { HolidayRow } from "./holidays";
 
 function perksFor(
   p: { perksUk: string; perksRu: string; perksEn: string },
@@ -79,6 +81,8 @@ export type PubPackage = {
 };
 
 export type PublicCatalog = {
+  // святкові дні: у браузері за ними рахується «вихідний» тариф
+  holidays: HolidayRow[];
   locations: PubLocation[];
   activities: PubActivity[];
   addons: PubAddon[];
@@ -86,6 +90,7 @@ export type PublicCatalog = {
 };
 
 export async function loadPublicCatalog(locale: Locale): Promise<PublicCatalog> {
+  const holidays = await loadHolidays();
   const [locations, activities, addons, packages] = await Promise.all([
     prisma.location.findMany({ where: { active: true }, orderBy: { sortOrder: "asc" } }),
     prisma.activity.findMany({
@@ -118,6 +123,7 @@ export async function loadPublicCatalog(locale: Locale): Promise<PublicCatalog> 
   ]);
 
   return {
+    holidays,
     locations: locations.map((l) => ({
       id: l.id,
       slug: l.slug,

@@ -448,3 +448,19 @@ model AuditLog {
   @@index([entity, entityId])
   @@index([createdAt])
 }
+
+// Державні свята: у ці дні діє вихідний (вищий) тариф. Редагується
+// адміністратором у CRM, бо перелік час від часу змінює закон.
+//
+// `date` має один із чотирьох виглядів:
+//   "MM-DD"      — щорічне свято (01-01, 25-12)
+//   "YYYY-MM-DD" — разова дата (корпоратив, перенесений вихідний)
+//   "EASTER"     — Великдень, рухома дата, рахується автоматично
+//   "TRINITY"    — Трійця, 49-й день після Великодня
+model Holiday {
+  id        String   @id @default(cuid())
+  date      String   @unique
+  name      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+}

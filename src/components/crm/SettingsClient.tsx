@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 type Price = {
@@ -107,7 +107,7 @@ export default function SettingsClient({
   packages: PkgRow[];
   activityOptions: ActivityOption[];
 }) {
-  const [tab, setTab] = useState<"acts" | "addons" | "packages">("acts");
+  const [tab, setTab] = useState<"acts" | "addons" | "packages" | "holidays">("acts");
   const [showCreate, setShowCreate] = useState(false);
   const router = useRouter();
 
@@ -130,6 +130,9 @@ export default function SettingsClient({
           <button onClick={() => { setTab("packages"); setShowCreate(false); }} className={tabCls(tab === "packages")}>
             🎉 Комплекси
           </button>
+          <button onClick={() => { setTab("holidays"); setShowCreate(false); }} className={tabCls(tab === "holidays")}>
+            📅 Свята
+          </button>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex-1">
@@ -150,6 +153,15 @@ export default function SettingsClient({
                   показує першим рядом, без фото — далі. Ціна 0 = «ціна уточнюється».
                 </p>
               </>
+            ) : tab === "holidays" ? (
+              <>
+                <h2 className="text-[18px] font-extrabold">Святкові дні</h2>
+                <p className="text-[13px] text-[#888]">
+                  У ці дні діє вихідний (вищий) тариф — так само, як у пʼятницю, суботу та
+                  неділю. Перелік час від часу змінює закон, тож тримайте його тут актуальним.
+                  Великдень і Трійця рухомі: їхні дати рахуються автоматично щороку.
+                </p>
+              </>
             ) : (
               <>
                 <h2 className="text-[18px] font-extrabold">Комплекси</h2>
@@ -163,6 +175,7 @@ export default function SettingsClient({
           </div>
           <button
             onClick={() => setShowCreate((s) => !s)}
+            hidden={tab === "holidays"}
             className="rounded-full bg-[#56EF02] px-4 py-2.5 text-[13px] font-bold text-[#1A1A1A]"
           >
             {showCreate
@@ -191,6 +204,7 @@ export default function SettingsClient({
         packages.map((p) => (
           <PackageCard key={p.id} pkg={p} locations={locations} activityOptions={activityOptions} />
         ))}
+      {tab === "holidays" && <HolidaysBlock />}
     </div>
   );
 }
@@ -2117,6 +2131,227 @@ function PackageCard({
           Зберегти комплекс
         </button>
       </div>
+    </div>
+  );
+}
+
+/* ---------------- святкові дні ----------------
+   У ці дні діє вихідний (вищий) тариф. Перелік лежить у базі, бо закон його
+   час від часу міняє — у 2023-му Різдво переїхало з 7 на 25 грудня. */
+
+type HolidayRowDb = { id: string; date: string; name: string; active: boolean };
+
+const MONTHS_GEN = [
+  "січня", "лютого", "березня", "квітня", "травня", "червня",
+  "липня", "серпня", "вересня", "жовтня", "листопада", "грудня",
+];
+
+// "01-07" → «7 січня (щороку)»; "2027-01-07" → «7 січня 2027»;
+// "EASTER" → «рухоме свято».
+function holidayLabel(date: string): string {
+  if (date === "EASTER") return "Великдень — рухома дата";
+  if (date === "TRINITY") return "49-й день після Великодня";
+  const yearly = date.length === 5;
+  const [m, d] = (yearly ? date : date.slice(5)).split("-").map(Number);
+  const name = `${d} ${MONTHS_GEN[m - 1] ?? ""}`;
+  return yearly ? `${name} (щороку)` : `${name} ${date.slice(0, 4)} (одноразово)`;
+}
+
+function HolidaysBlock() {
+  const [rows, setRows] = useState<HolidayRowDb[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  // нове свято: день, місяць, рік (порожній = щороку) і назва
+  const [add, setAdd] = useState({ day: "", month: "", year: "", name: "" });
+
+  const load = async () => {
+    try {
+      const res = await fetch("/api/crm/holidays");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Помилка");
+      setRows(data.holidays);
+    } catch (e: any) {
+      setErr(e?.message || "Помилка");
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function patch(id: string, body: Record<string, unknown>) {
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await fetch(`/api/crm/holidays/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Помилка");
+      await load();
+    } catch (e: any) {
+      setErr(e?.message || "Помилка");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(row: HolidayRowDb) {
+    if (!confirm(`Прибрати «${row.name}» з переліку свят?`)) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await fetch(`/api/crm/holidays/${row.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Помилка");
+      await load();
+    } catch (e: any) {
+      setErr(e?.message || "Помилка");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function create() {
+    const d = parseInt(add.day, 10);
+    const m = parseInt(add.month, 10);
+    if (!Number.isFinite(d) || !Number.isFinite(m) || !add.name.trim()) {
+      setErr("Вкажіть день, місяць і назву");
+      return;
+    }
+    const mm = String(m).padStart(2, "0");
+    const dd = String(d).padStart(2, "0");
+    const y = add.year.trim();
+    const date = y ? `${y}-${mm}-${dd}` : `${mm}-${dd}`;
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await fetch("/api/crm/holidays", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date, name: add.name.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Помилка");
+      setAdd({ day: "", month: "", year: "", name: "" });
+      await load();
+    } catch (e: any) {
+      setErr(e?.message || "Помилка");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!rows) {
+    return (
+      <div className="rounded-card bg-[#161616] p-6 text-[13px] text-[#888]">
+        {err || "Завантаження…"}
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-card bg-[#161616] p-6">
+      <div className="overflow-x-auto thin-scroll">
+        <table className="w-full min-w-[520px] border-collapse text-[13px]">
+          <thead>
+            <tr className="text-left text-[11px] uppercase text-[#777]">
+              <th className="pb-2 pr-4 font-semibold">Дата</th>
+              <th className="pb-2 pr-4 font-semibold">Назва</th>
+              <th className="pb-2 pr-4 font-semibold">Тариф</th>
+              <th className="pb-2 font-semibold"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((h) => (
+              <tr key={h.id} className="border-t border-[#242424]">
+                <td className="py-2 pr-4 text-[#ccc]">{holidayLabel(h.date)}</td>
+                <td className="py-2 pr-4">
+                  <input
+                    defaultValue={h.name}
+                    onBlur={(e) => {
+                      const v = e.target.value.trim();
+                      if (v && v !== h.name) patch(h.id, { name: v });
+                    }}
+                    className="w-full min-w-[160px] rounded-lg border border-[#333] bg-[#0e0e0e] px-2 py-1.5 text-white"
+                  />
+                </td>
+                <td className="py-2 pr-4">
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={h.active}
+                      disabled={busy}
+                      onChange={(e) => patch(h.id, { active: e.target.checked })}
+                    />
+                    <span className={h.active ? "text-[#56EF02]" : "text-[#777]"}>
+                      {h.active ? "вихідний" : "звичайний"}
+                    </span>
+                  </label>
+                </td>
+                <td className="py-2">
+                  <button
+                    onClick={() => remove(h)}
+                    disabled={busy}
+                    className="h-7 w-7 rounded-full bg-[#2a2a2a] text-[#ff7a7a]"
+                    title="Прибрати з переліку"
+                  >
+                    ✕
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="mt-4 rounded-xl bg-[#0e0e0e] p-3">
+        <div className="mb-2 text-[11px] font-bold uppercase text-[#777]">Додати свято</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={add.day}
+            onChange={(e) => setAdd((v) => ({ ...v, day: e.target.value.replace(/\D/g, "") }))}
+            placeholder="день"
+            className="w-20 rounded-lg border border-[#333] bg-[#161616] px-2 py-1.5 text-center text-[13px] text-white"
+          />
+          <input
+            value={add.month}
+            onChange={(e) => setAdd((v) => ({ ...v, month: e.target.value.replace(/\D/g, "") }))}
+            placeholder="місяць"
+            className="w-24 rounded-lg border border-[#333] bg-[#161616] px-2 py-1.5 text-center text-[13px] text-white"
+          />
+          <input
+            value={add.year}
+            onChange={(e) => setAdd((v) => ({ ...v, year: e.target.value.replace(/\D/g, "").slice(0, 4) }))}
+            placeholder="рік (не обовʼязково)"
+            className="w-44 rounded-lg border border-[#333] bg-[#161616] px-2 py-1.5 text-center text-[13px] text-white"
+          />
+          <input
+            value={add.name}
+            onChange={(e) => setAdd((v) => ({ ...v, name: e.target.value }))}
+            placeholder="назва свята"
+            className="min-w-[200px] flex-1 rounded-lg border border-[#333] bg-[#161616] px-2 py-1.5 text-[13px] text-white"
+          />
+          <button
+            onClick={create}
+            disabled={busy}
+            className="rounded-full bg-[#56EF02] px-4 py-1.5 text-[13px] font-bold text-[#1A1A1A] disabled:opacity-60"
+          >
+            Додати
+          </button>
+        </div>
+        <p className="mt-2 text-[11px] text-[#777]">
+          Без року свято діятиме щороку. З роком — лише один раз: зручно для перенесених
+          вихідних або власних днів клубу.
+        </p>
+      </div>
+
+      {err && <div className="mt-3 text-[13px] text-[#ff8a5c]">{err}</div>}
+      <p className="mt-3 text-[11px] text-[#777]">
+        Галочка «вихідний» вимикає свято, не видаляючи його з переліку. Зміни діють для нових
+        розрахунків; уже створені броні зберігають свою ціну.
+      </p>
     </div>
   );
 }

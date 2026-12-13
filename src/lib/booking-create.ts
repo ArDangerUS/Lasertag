@@ -2,6 +2,7 @@ import { prisma } from "./prisma";
 import { makeCode, usesWeekendRate } from "./pricing";
 import { computeItemPrice } from "./item-price";
 import { audit } from "./audit";
+import { loadHolidays } from "./holidays-server";
 import { pushBookingToKeycrm } from "./keycrm";
 import type { SessionUser } from "./auth";
 import { z } from "zod";
@@ -64,6 +65,9 @@ export async function createBooking(input: CreateBookingInput, actor?: SessionUs
   // самі. Інакше браузер міг би надіслати price: 1 і бронь зберігалась би
   // за 1 грн.
   const trusted = !!actor;
+
+  // тариф «будній/вихідний» залежить від переліку свят із налаштувань
+  await loadHolidays();
 
   const location = await prisma.location.findUnique({ where: { id: input.locationId } });
   if (!location) throw new Error("Локацію не знайдено");

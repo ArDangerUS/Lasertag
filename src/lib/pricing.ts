@@ -1,46 +1,16 @@
-import { HOLIDAY_MMDD } from "./catalog";
+import { isHolidayDate, orthodoxEasterISO, trinityISO } from "./holidays";
+
+// Перелік свят живе в holidays.ts (редагується адміністратором у CRM).
+// Тут лишаються лише правила тарифікації.
+export { isHolidayDate, orthodoxEasterISO, trinityISO };
 
 // A "date" is an ISO local day string "YYYY-MM-DD".
 
 export function isWeekendDate(iso: string): boolean {
-  // Weekend tariff runs Fri–Sun (ПТ, СБ, НД) per the club's pricing.
+  // Weekend tariff runs Fri-Sun (ПТ, СБ, НД) per the club's pricing.
   const d = new Date(iso + "T12:00:00");
   const day = d.getDay();
   return day === 5 || day === 6 || day === 0;
-}
-
-// Orthodox (Julian-calendar) Easter converted to the Gregorian date, valid for
-// 1900–2099. Meeus algorithm + 13-day Julian→Gregorian offset.
-export function orthodoxEasterISO(year: number): string {
-  const a = year % 4;
-  const b = year % 7;
-  const c = year % 19;
-  const d = (19 * c + 15) % 30;
-  const e = (2 * a + 4 * b - d + 34) % 7;
-  const month = Math.floor((d + e + 114) / 31); // Julian month
-  const day = ((d + e + 114) % 31) + 1; // Julian day
-  const dt = new Date(year, month - 1, day + 13, 12); // +13 днів → григоріанська
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(
-    dt.getDate()
-  ).padStart(2, "0")}`;
-}
-
-// Трійця (Пʼятидесятниця) — теж державне свято, це 49-й день після Великодня
-// (тобто сьома неділя). 2026: Великдень 12 квітня → Трійця 31 травня.
-export function trinityISO(year: number): string {
-  const easter = new Date(orthodoxEasterISO(year) + "T12:00:00");
-  easter.setDate(easter.getDate() + 49);
-  return `${easter.getFullYear()}-${String(easter.getMonth() + 1).padStart(2, "0")}-${String(
-    easter.getDate()
-  ).padStart(2, "0")}`;
-}
-
-export function isHolidayDate(iso: string): boolean {
-  const mmdd = iso.slice(5); // "MM-DD"
-  if (HOLIDAY_MMDD.includes(mmdd)) return true;
-  // Великдень і Трійця — рухомі дати
-  const year = Number(iso.slice(0, 4));
-  return iso === orthodoxEasterISO(year) || iso === trinityISO(year);
 }
 
 // Holidays are charged at the weekend (higher) rate.

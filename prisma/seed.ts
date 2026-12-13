@@ -12,6 +12,7 @@ import {
   perksToEn,
 } from "../src/lib/catalog";
 import { resolvePrice, usesWeekendRate, makeCode } from "../src/lib/pricing";
+import { DEFAULT_HOLIDAYS } from "../src/lib/holidays";
 
 const prisma = new PrismaClient();
 
@@ -173,6 +174,10 @@ async function main() {
     });
   }
   console.log(`  ${ACTIVITY_VARIANTS.length} activity variants`);
+
+  // ---- святкові дні (редагуються в CRM) ----
+  await prisma.holiday.createMany({ data: DEFAULT_HOLIDAYS });
+  console.log(`  ${DEFAULT_HOLIDAYS.length} holidays`);
 
   // ---- addons ----
   for (const ad of ADDONS) {
